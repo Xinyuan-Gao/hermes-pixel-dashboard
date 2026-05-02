@@ -1,0 +1,1965 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Hermes Pixel Dashboard</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#3d7ab8; overflow:hidden; }
+canvas {
+  display:block;
+  image-rendering:pixelated;
+  image-rendering:crisp-edges;
+}
+#hud {
+  position:fixed; top:8px; left:8px;
+  color:#ccc; font:bold 12px/1.6 monospace;
+  text-shadow:1px 1px #000;
+  pointer-events:none;
+  user-select:none;
+}
+#conn {
+  position:fixed; bottom:8px; right:10px;
+  font:11px monospace; color:#666;
+}
+#tooltip {
+  position:fixed; display:none;
+  background:#1a1a2e; border:1px solid #444;
+  color:#ccc; font:11px monospace;
+  padding:6px 10px; border-radius:3px;
+  pointer-events:none; z-index:10;
+  max-width:260px; line-height:1.5;
+}
+#sceneBar {
+  position:fixed; top:8px; right:8px;
+  display:flex; gap:3px;
+  background:rgba(12,12,24,0.72);
+  border:1px solid #3f3f54;
+  padding:3px;
+  z-index:5;
+  font:bold 11px monospace;
+  box-shadow:2px 2px 0 rgba(0,0,0,0.35);
+}
+#sceneBar button {
+  appearance:none;
+  border:1px solid #55556a;
+  background:#1b1b2e;
+  color:#b8b8c8;
+  font:inherit;
+  padding:4px 8px;
+  cursor:pointer;
+}
+#sceneBar button:hover {
+  color:#ffffff;
+  border-color:#8a8aa0;
+}
+#sceneBar button.active {
+  color:#151512;
+  background:#f9c74f;
+  border-color:#ffe38a;
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="sceneBar" aria-label="Scene selector"></div>
+<div id="conn">Connecting…</div>
+<div id="tooltip"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════
+//  Config
+// ═══════════════════════════════════════════════════════════════════
+const SCALE   = 3;          // game-px → screen-px
+const FPS     = 12;         // animation fps
+const WS_URL  = `ws://${location.host}/ws`;
+const WALK_SPEED = 1.2;     // game-px per frame
+const BOB_PERIOD = 500;     // ms per bob cycle
+
+// ═══════════════════════════════════════════════════════════════════
+//  Canvas
+// ═══════════════════════════════════════════════════════════════════
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+function resize() {
+  canvas.width  = Math.floor(window.innerWidth  / SCALE);
+  canvas.height = Math.floor(window.innerHeight / SCALE);
+  canvas.style.width  = window.innerWidth  + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+}
+resize();
+window.addEventListener('resize', () => { resize(); doLayout(); });
+
+const GW = () => canvas.width;
+const GH = () => canvas.height;
+
+// ═══════════════════════════════════════════════════════════════════
+//  Pixel-art sprites  (8 × 14 game-px)
+//  Personal keys: H hair  S skin  B shirt  P pants  E eye  W happy-eye  R boss-robe
+//  Tool keys (global, same on every sprite): O wood  X metal  Q quill
+// ═══════════════════════════════════════════════════════════════════
+const SP = {
+  // ── Idle (standing) ────────────────────────────────────────────
+  idle0: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BBBBBBBB',
+    '_BBBBBB_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  // ── Walk ───────────────────────────────────────────────────────
+  walk0: [
+    '__HHHH__', '_HHHHHH_', '_HSSSS__', '_HSESES_', '_HSSSS__', '__HHHH__',
+    '_BBBBBB_', 'BBBBBBBB', '_BBBBBB_', '__PPPP__',
+    'PPP__PP_', 'P____PP_', '__PP____', '__PP____',
+  ],
+  walk1: [
+    '__HHHH__', '_HHHHHH_', '_HSSSS__', '_HSESES_', '_HSSSS__', '__HHHH__',
+    '_BBBBBB_', 'BBBBBBBB', '_BBBBBB_', '__PPPP__',
+    '_PP__PPP', '_PP____P', '____PP__', '____PP__',
+  ],
+  // ── Celebrate (arrived at boss) ────────────────────────────────
+  done0: [
+    'B__HH__B', '_B_HH_B_', '__HHHH__', '_HSSSS__',
+    '_HSWWSH_', '_HSSSS__', '__HHHH__',
+    '_BBBBBB_', '__BBBB__', '__PPPP__',
+    '_PP__PP_', '_PP__PP_', '_PP__PP_', 'PPP__PPP',
+  ],
+  done1: [
+    '_B_HH_B_', 'B__HH__B', '__HHHH__', '_HSSSS__',
+    '_HSWWSH_', '_HSSSS__', '__HHHH__',
+    '_BBBBBB_', '__BBBB__', '__PPPP__',
+    '_PP__PP_', '_PP__PP_', '_PP__PP_', 'PPP__PPP',
+  ],
+
+  // ── Boss: crown + robe + quill ─────────────────────────────────
+  // Frame 0 — writing (quill extended, leaning toward scroll)
+  boss0: [
+    'H_HHHH_H',
+    'HHHHHHHH',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_RRRRRR_',
+    'RRRRRRQQ',   // Q = quill
+    '_RRRRRQQ',
+    '__RRPPQQ',
+    '__RR_PP_',
+    '__RR_PP_',
+    '__RR_PP_',
+    '_RRR_PPP',
+  ],
+  // Frame 1 — quill raised (pausing to think)
+  boss1: [
+    'H_HHHH_Q',   // quill raised high
+    'HHHHHHHQ',
+    '_HSSSSQ_',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_RRRRRR_',
+    'RRRRRRRR',
+    '_RRRRRR_',
+    '__RRPP__',
+    '__RR_PP_',
+    '__RR_PP_',
+    '__RR_PP_',
+    '_RRR_PPP',
+  ],
+
+  // ── Activity: CHOP WOOD  (O=handle  X=blade) ───────────────────
+  chop0: [   // axe raised overhead
+    '__HHHH_X',
+    '_HHHHHOX',
+    '_HSSSSOB',
+    '_HSESESB',
+    '_HSSSS_B',
+    '__HHHH_B',
+    '_BBBBBB_',
+    '__BBBB__',
+    '_BBBBB__',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  chop1: [   // axe swinging down
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS_O',
+    '__HHHHBO',
+    '_BBBBBBO',
+    '__BBBBXO',
+    '___BBBX_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+
+  // ── Activity: TEND FIRE (arms reach forward) ───────────────────
+  fire0: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    'BBBBBBB_',
+    'BBBBBBBB',
+    '_BBBBBBB',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  fire1: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBBB',
+    'BBBBBBBB',
+    'BBBBBBB_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+
+  // ── Activity: CHOP VEGETABLES (knife raised then down) ─────────
+  vegcut0: [   // knife raised
+    '__HHHH_X',
+    '_HHHHHHB',
+    '_HSSSSBB',
+    '_HSESESB',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    '__BBBB__',
+    '_BBBBB__',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  vegcut1: [   // knife coming down
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBBX',
+    '__BBBBX_',
+    '_BBBX___',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+
+  // ── Activity: GATHER / HARVEST (body bent forward) ─────────────
+  gather0: [   // bending down
+    '________',
+    '__HHHHH_',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    'BBHSSSS_',
+    'BBBBBBB_',
+    'BBBBBBB_',
+    '_BBBBB__',
+    '__PPPP__',
+    '_PP__PPP',
+    '_PP__PPP',
+    '_PPPPPP_',
+    '_PPPPPP_',
+  ],
+  gather1: [   // slightly upright (rhythm)
+    '__HHHHH_',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    'BBHSSSS_',
+    'BBBBBBB_',
+    'BBBBBBB_',
+    '_BBBBBB_',
+    '__BBBB__',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '__PPPP__',
+    '__PPPP__',
+  ],
+
+  // ── Activity: ERASE BLACKBOARD (X=eraser, C=chalk dust) ─────────
+  erase0: [
+    '__HHHHX_',
+    '_HHHHHBX',
+    '_HSSSSB_',
+    '_HSESESB',
+    '_HSSSS_B',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BBBBBB__',
+    '_BBBB___',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  erase1: [
+    '__HHHHC_',
+    '_HHHHH_X',
+    '_HSSSSBX',
+    '_HSESESB',
+    '_HSSSS_B',
+    '__HHHH__',
+    '_BBBBBB_',
+    '__BBBBBB',
+    '___BBBB_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+
+  // ── Activity: READ BOOK (K=book cover) ─────────────────────────
+  read0: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BBKKKKBB',
+    '_BKKKKB_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  read1: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BKKBBKKB',
+    '_KKBBKK_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+
+  // ── Activity: SWEEP FLOOR (O=broom handle, X=broom bristles) ───
+  sweep0: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSSO_',
+    '__HHHHO_',
+    '_BBBBBO_',
+    'BBBBBBO_',
+    '_BBBB_O_',
+    '__PPPO__',
+    '_PP_OX__',
+    '_PPOXX__',
+    '_PP_XX__',
+    'PPP_____',
+  ],
+  sweep1: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHHO_',
+    '_BBBBBO_',
+    'BBBBBBO_',
+    '_BBBBO__',
+    '__PPO___',
+    '_PPOX___',
+    '_PPOXX__',
+    '_PP__XX_',
+    'PPP_____',
+  ],
+
+  // ── Activity: TYPE AT TERMINAL (K=screen glow) ─────────────────
+  type0: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BBBBBBBB',
+    '_BBKKBB_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  type1: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BBBBBBBB',
+    '_BKKKKB_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+
+  // ── Activity: DRIBBLE BASKETBALL (Z=ball) ──────────────────────
+  dribble0: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BBBBBBBB',
+    '_BBBBB__',
+    '__PPPP__',
+    '_PP__PPZ',
+    '_PP__PPZ',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  dribble1: [
+    '__HHHH__',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    'BBBBBBBB',
+    '_BBBBB_Z',
+    '__PPPPZ_',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+
+  // ── Activity: SHOOT BASKETBALL (Z=ball) ────────────────────────
+  shoot0: [
+    'Z_HHHH_B',
+    '_BHHHHB_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    '__BBBB__',
+    '_BBBBBB_',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+  shoot1: [
+    '__Z____B',
+    'B_HHHHB_',
+    '_HHHHHH_',
+    '_HSSSS__',
+    '_HSESES_',
+    '_HSSSS__',
+    '__HHHH__',
+    '_BBBBBB_',
+    '__BBBB__',
+    '__PPPP__',
+    '_PP__PP_',
+    '_PP__PP_',
+    '_PP__PP_',
+    'PPP__PPP',
+  ],
+};
+
+// ═══════════════════════════════════════════════════════════════════
+//  Palettes  — warm tones only, no blue/purple
+//  Keys: H hair  S skin  B shirt  P pants  E eye  W happy-eye  R boss-robe
+// ═══════════════════════════════════════════════════════════════════
+const PALETTES = [
+  // 0 — Boss: gold crown, deep crimson robe
+  { H:'#f9c74f', S:'#ffd6a5', B:'#9b1b30', P:'#5c0a18', E:'#1a0e08', W:'#f4d03f', R:'#7a1220' },
+  // 1-7 — Workers: all warm, each distinct
+  { H:'#e63946', S:'#ffd6a5', B:'#2d6a4f', P:'#1b4332', E:'#1a0e08', W:'#f9c74f' }, // red / forest
+  { H:'#f4a261', S:'#ffd6a5', B:'#606c38', P:'#3a4220', E:'#1a0e08', W:'#ffd166' }, // orange / olive
+  { H:'#f9c74f', S:'#ffd6a5', B:'#bc4749', P:'#6b2535', E:'#1a0e08', W:'#a7c957' }, // gold / crimson
+  { H:'#a7c957', S:'#ffd6a5', B:'#c77a2b', P:'#7b4510', E:'#1a0e08', W:'#f9c74f' }, // lime / amber
+  { H:'#e76f51', S:'#ffd6a5', B:'#4a7c59', P:'#2d4a35', E:'#1a0e08', W:'#ffd166' }, // coral / sage
+  { H:'#ffd166', S:'#ffd6a5', B:'#8b3a3a', P:'#4a1e1e', E:'#1a0e08', W:'#a7c957' }, // yellow / wine
+  { H:'#90be6d', S:'#ffd6a5', B:'#c45c1a', P:'#7a3510', E:'#1a0e08', W:'#f9c74f' }, // green / rust
+];
+
+// ═══════════════════════════════════════════════════════════════════
+//  Draw sprite
+//  Global tool-color fallback: O=wood  X=metal  Q=quill
+// ═══════════════════════════════════════════════════════════════════
+const GLOBAL_KEYS = { O:'#8b5c2e', X:'#a0a0a0', Q:'#f0e8cc', K:'#4c8fa8', C:'#e8f4d9', Z:'#e87524' };
+
+function drawSprite(rows, gx, gy, pal, flip=false) {
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    for (let c = 0; c < row.length; c++) {
+      const ch = row[c];
+      if (ch === '_') continue;
+      const color = pal[ch] || GLOBAL_KEYS[ch];
+      if (!color) continue;
+      ctx.fillStyle = color;
+      const px = flip ? gx + (row.length - 1 - c) : gx + c;
+      ctx.fillRect(px, gy + r, 1, 1);
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  Tiny 3×5 bitmap font
+// ═══════════════════════════════════════════════════════════════════
+const F3 = {
+  ' ':['000','000','000','000','000'],
+  '0':['111','101','101','101','111'],
+  '1':['010','010','010','010','010'],
+  '2':['111','001','111','100','111'],
+  '3':['111','001','111','001','111'],
+  '4':['101','101','111','001','001'],
+  '5':['111','100','111','001','111'],
+  '6':['111','100','111','101','111'],
+  '7':['111','001','001','001','001'],
+  '8':['111','101','111','101','111'],
+  '9':['111','101','111','001','111'],
+  '.':['000','000','000','000','010'],
+  'K':['101','110','110','101','101'],
+  'M':['101','111','101','101','101'],
+  'T':['111','010','010','010','010'],
+  'A':['010','101','111','101','101'],
+  'C':['011','100','100','100','011'],
+  'D':['110','101','101','101','110'],
+  'E':['111','100','110','100','111'],
+  'G':['011','100','101','101','011'],
+  'I':['111','010','010','010','111'],
+  'L':['100','100','100','100','111'],
+  'N':['101','111','111','101','101'],
+  'O':['010','101','101','101','010'],
+  'R':['110','101','110','101','101'],
+  'S':['011','100','010','001','110'],
+  'W':['101','101','111','111','101'],
+  'a':['000','011','101','101','011'],
+  'b':['100','110','101','101','110'],
+  'c':['000','011','100','100','011'],
+  'd':['001','011','101','101','011'],
+  'e':['000','111','101','110','011'],
+  'f':['011','010','111','010','010'],
+  'g':['000','011','101','011','001'],
+  'h':['100','110','101','101','101'],
+  'i':['000','010','000','010','010'],
+  'k':['101','110','100','110','101'],
+  'l':['110','010','010','010','111'],
+  'm':['000','101','111','101','101'],
+  'n':['000','110','101','101','101'],
+  'o':['000','010','101','101','010'],
+  'p':['000','110','101','110','100'],
+  'r':['000','011','100','100','100'],
+  's':['000','011','110','001','110'],
+  't':['010','111','010','010','001'],
+  'u':['000','101','101','101','011'],
+  'v':['000','101','101','010','010'],
+  'w':['000','101','111','111','101'],
+  'x':['000','101','010','010','101'],
+  'y':['000','101','011','001','110'],
+  'z':['000','111','010','100','111'],
+  '-':['000','000','111','000','000'],
+  '/':['001','001','010','100','100'],
+  '#':['101','111','101','111','101'],
+  '!':['010','010','010','000','010'],
+  ':':['000','010','000','010','000'],
+  '>':['100','010','001','010','100'],
+  '+':['000','010','111','010','000'],
+};
+
+function drawText(str, gx, gy, color, sc=1) {
+  let x = gx;
+  for (const ch of String(str)) {
+    const g = F3[ch] || F3[' '];
+    for (let r = 0; r < g.length; r++)
+      for (let c = 0; c < 3; c++)
+        if (g[r][c] === '1') {
+          ctx.fillStyle = color;
+          ctx.fillRect(x + c*sc, gy + r*sc, sc, sc);
+        }
+    x += 4 * sc;
+  }
+}
+function textW(str, sc=1) { return str.length * 4 * sc; }
+
+// ═══════════════════════════════════════════════════════════════════
+//  Speech bubble
+// ═══════════════════════════════════════════════════════════════════
+function drawBubble(text, cx, top, accentColor) {
+  const tw  = textW(text) + 4;
+  const th  = 9;
+  const bx  = cx - Math.floor(tw / 2);
+
+  // drop shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(bx+1, top+1, tw, th);
+
+  // fill
+  ctx.fillStyle = '#0f0f1f';
+  ctx.fillRect(bx, top, tw, th);
+
+  // border
+  ctx.fillStyle = accentColor;
+  ctx.fillRect(bx,    top,      tw, 1);
+  ctx.fillRect(bx,    top+th-1, tw, 1);
+  ctx.fillRect(bx,    top,      1,  th);
+  ctx.fillRect(bx+tw-1, top,    1,  th);
+
+  // tail (2 px)
+  ctx.fillStyle = accentColor;
+  ctx.fillRect(cx-1, top+th,   1, 2);
+
+  // text
+  drawText(text, bx+2, top+2, accentColor);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  Activity bubble  (thought-style, supports CJK via fillText)
+// ═══════════════════════════════════════════════════════════════════
+// Font size in canvas-pixel coords; at SCALE=3 this renders as
+// ACTIVITY_FONT_PX × 3 visible screen pixels tall.
+const ACTIVITY_FONT_PX = 5;
+const ACTIVITY_MAX_W   = 80;   // game-px max bubble width
+
+function drawActivityBubble(text, agentCX, tokenBubbleTop, flashAge) {
+  // Measure + truncate text to fit inside ACTIVITY_MAX_W
+  ctx.font = `bold ${ACTIVITY_FONT_PX}px monospace`;
+  let display = text;
+  while (display.length > 1 && ctx.measureText(display + '…').width > ACTIVITY_MAX_W - 6) {
+    display = display.slice(0, -1);
+  }
+  if (display.length < text.length) display += '…';
+
+  const tw  = Math.ceil(ctx.measureText(display).width) + 6;
+  const th  = ACTIVITY_FONT_PX + 4;    // 2px padding top+bottom
+  const bx  = Math.max(2, Math.min(agentCX - Math.floor(tw / 2), GW() - tw - 2));
+  const top = tokenBubbleTop - th - 4; // 4px gap above token bubble
+
+  // Flash: bright amber when activity just changed, muted ochre otherwise
+  const flash    = flashAge < 400;
+  const bdColor  = flash ? '#f9c74f' : '#7a6030';
+  const txtColor = flash ? '#ffeebb' : '#c8a870';
+
+  // Background
+  ctx.fillStyle = 'rgba(10,10,25,0.88)';
+  ctx.fillRect(bx, top, tw, th);
+
+  // Dotted border (thought-bubble style: every other pixel)
+  ctx.fillStyle = bdColor;
+  for (let x = bx; x < bx + tw; x += 2) {
+    ctx.fillRect(x, top,        1, 1);   // top edge
+    ctx.fillRect(x, top + th-1, 1, 1);   // bottom edge
+  }
+  for (let y = top; y < top + th; y += 2) {
+    ctx.fillRect(bx,        y, 1, 1);    // left edge
+    ctx.fillRect(bx + tw-1, y, 1, 1);   // right edge
+  }
+
+  // Thought-bubble tail: three dots staggered downward toward the sprite
+  ctx.fillStyle = bdColor;
+  const tx = agentCX;
+  ctx.fillRect(tx,   top + th,     1, 1);
+  ctx.fillRect(tx,   top + th + 2, 1, 1);
+  ctx.fillRect(tx-1, top + th + 4, 1, 1);
+
+  // Text
+  ctx.fillStyle = txtColor;
+  ctx.font      = `bold ${ACTIVITY_FONT_PX}px monospace`;
+  ctx.fillText(display, bx + 3, top + th - 2);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  Format helpers
+// ═══════════════════════════════════════════════════════════════════
+function fmtTokens(n) {
+  if (!n) return '0';
+  if (n >= 1_000_000) return (n/1_000_000).toFixed(1)+'M';
+  if (n >= 1_000)     return (n/1_000).toFixed(1)+'K';
+  return String(n);
+}
+function shortId(id) { return id ? id.slice(-6) : '------'; }
+function shortTitle(t, id, max=10) {
+  const s = t || shortId(id);
+  return s.length > max ? s.slice(0, max) : s;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  Agent data model
+// ═══════════════════════════════════════════════════════════════════
+/*
+  agent {
+    id, title, model, total_tokens, active, parent_id,
+    paletteIdx, isBoss,
+    x, y,         // current pos (game-px, top-left of sprite)
+    homeX, homeY, // assigned station pos
+    state: 'idle'|'working'|'walking'|'done',
+    frame: 0|1,
+    frameMs: 0,    // accumulator for frame flip
+    bobOffset: 0|1,
+    bobMs: 0,
+    flipX: false,
+  }
+*/
+const WORLD = {
+  agents:   {},
+  roots:    [],
+  children: {},
+  bossId:   null,
+};
+
+let _palCounter = 0;
+
+const SCENES = {
+  meadow: {
+    label: '草地',
+    hud: 'Meadow',
+    activities: ['chop', 'fire', 'vegcut', 'gather'],
+    horizonRatio: 0.38,
+  },
+  campus: {
+    label: '校园',
+    hud: 'Campus',
+    activities: ['erase', 'read', 'sweep', 'type'],
+    horizonRatio: 0.48,
+  },
+  court: {
+    label: '篮球场',
+    hud: 'Basketball Court',
+    activities: ['dribble', 'shoot', 'sweep', 'type'],
+    horizonRatio: 0.34,
+  },
+};
+const SCENE_ORDER = ['meadow', 'campus', 'court'];
+let currentSceneKey = localStorage.getItem('hermesScene') || 'meadow';
+if (currentSceneKey === 'archive') currentSceneKey = 'court';
+if (!SCENES[currentSceneKey]) currentSceneKey = 'meadow';
+let unusedOffstage = false;
+
+function currentScene() {
+  return SCENES[currentSceneKey] || SCENES.meadow;
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function activityTypeFor(agent) {
+  const acts = currentScene().activities;
+  return acts[agent.paletteIdx % acts.length];
+}
+
+function isUnusedAgent(agent) {
+  return !agent.isBoss && !agent.active;
+}
+
+function isCrowdState(agent) {
+  return agent.state === 'exiting' || agent.state === 'offstage' ||
+         agent.state === 'entering' || agent.state === 'watching';
+}
+
+function setScene(key) {
+  if (!SCENES[key]) return;
+  currentSceneKey = key;
+  localStorage.setItem('hermesScene', key);
+  updateSceneButtons();
+  updateHUD();
+  doLayout(true);
+}
+
+function setupSceneButtons() {
+  const bar = document.getElementById('sceneBar');
+  SCENE_ORDER.forEach(key => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.scene = key;
+    btn.textContent = SCENES[key].label;
+    btn.addEventListener('click', () => setScene(key));
+    bar.appendChild(btn);
+  });
+  const crowdBtn = document.createElement('button');
+  crowdBtn.type = 'button';
+  crowdBtn.dataset.action = 'unused-crowd';
+  crowdBtn.textContent = '闲置退场';
+  crowdBtn.addEventListener('click', toggleUnusedCrowd);
+  bar.appendChild(crowdBtn);
+  updateSceneButtons();
+}
+
+function updateSceneButtons() {
+  document.querySelectorAll('#sceneBar button').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.scene === currentSceneKey);
+    if (btn.dataset.action === 'unused-crowd') {
+      btn.textContent = unusedOffstage ? '召回旁观' : '闲置退场';
+      btn.classList.toggle('active', unusedOffstage);
+    }
+  });
+}
+
+function offstagePoint(agent) {
+  const side = agent.paletteIdx % 4;
+  const y = clamp(agent.homeY || Math.floor(GH() * 0.65), 18, GH() - 18);
+  const x = clamp(agent.homeX || Math.floor(GW() / 2), 8, GW() - 16);
+  if (side === 0) return { x: -18, y };
+  if (side === 1) return { x: GW() + 12, y };
+  if (side === 2) return { x, y: GH() + 12 };
+  return { x, y: -22 };
+}
+
+function spectatorPoint(index, count) {
+  const profile = sceneLayoutProfile(0);
+  const sideSlots = Math.ceil(count / 2);
+  const slot = Math.floor(index / 2);
+  const side = index % 2;
+  const top = profile.safeTop;
+  const bottom = profile.safeBottom;
+  const y = Math.round(top + (bottom - top) * ((slot + 1) / (sideSlots + 1)));
+  const margin = currentSceneKey === 'meadow' ? 15 : 18;
+  return {
+    x: side === 0 ? margin : GW() - margin - 8,
+    y: clamp(y, top, bottom),
+    flipX: side === 0 ? false : true,
+  };
+}
+
+function assignSpectatorTargets() {
+  const watchers = Object.values(WORLD.agents).filter(a => isUnusedAgent(a) && isCrowdState(a));
+  watchers.forEach((a, i) => {
+    const p = spectatorPoint(i, watchers.length);
+    a.watchX = p.x;
+    a.watchY = p.y;
+    a.watchFlipX = p.flipX;
+    if (a.state === 'watching') {
+      a.x = p.x;
+      a.y = p.y;
+      a.flipX = p.flipX;
+    }
+  });
+}
+
+function toggleUnusedCrowd() {
+  unusedOffstage = !unusedOffstage;
+  Object.values(WORLD.agents).forEach(agent => {
+    if (!isUnusedAgent(agent)) return;
+    agent.pinned = false;
+    if (unusedOffstage) {
+      const p = offstagePoint(agent);
+      agent.exitX = p.x;
+      agent.exitY = p.y;
+      agent.state = 'exiting';
+    } else {
+      const p = offstagePoint(agent);
+      if (agent.state === 'offstage') {
+        agent.x = p.x;
+        agent.y = p.y;
+      }
+      agent.state = 'entering';
+    }
+  });
+  assignSpectatorTargets();
+  updateSceneButtons();
+  updateHUD();
+}
+
+function makeAgent(s) {
+  const idx = _palCounter++;
+  return {
+    id:           s.id,
+    title:        s.title || null,
+    model:        s.model || '?',
+    total_tokens: s.total_tokens || 0,
+    active:       !!s.active,
+    parent_id:    s.parent_session_id || null,
+    paletteIdx:   idx,
+    isBoss:       false,
+    pinned:       false,
+    x: 0, y: 0, homeX: 0, homeY: 0,
+    state:        s.active ? 'working' : (unusedOffstage ? 'offstage' : 'idle'),
+    frame:        0, frameMs: 0,
+    bobOffset:    0, bobMs:   0,
+    flipX:        false,
+    activity:     s.activity  || null,
+    activityTs:   0,
+  };
+}
+
+function updateAgent(agent, s) {
+  const wasActive = agent.active;
+  agent.title        = s.title || agent.title;
+  agent.model        = s.model || agent.model;
+  agent.total_tokens = s.total_tokens || 0;
+  agent.active       = !!s.active;
+
+  // track activity changes (for flash animation)
+  const newActivity = s.activity || null;
+  if (newActivity !== agent.activity) {
+    agent.activity   = newActivity;
+    agent.activityTs = performance.now();
+  }
+
+  // state transitions
+  if (!wasActive && agent.active) {
+    agent.pinned = false;
+    agent.state = 'working';
+  }
+  if (wasActive && !agent.active && (agent.state === 'working' || agent.state === 'idle')) {
+    if (unusedOffstage) {
+      const p = offstagePoint(agent);
+      agent.exitX = p.x;
+      agent.exitY = p.y;
+      agent.state = 'exiting';
+      updateSceneButtons();
+      return;
+    }
+    // finished → walk to boss
+    const boss = WORLD.bossId ? WORLD.agents[WORLD.bossId] : null;
+    if (boss && !agent.isBoss) {
+      agent.state = 'walking';
+    } else {
+      agent.state = 'idle';
+    }
+  } else if (!agent.active && unusedOffstage && !isCrowdState(agent)) {
+    const p = offstagePoint(agent);
+    agent.exitX = p.x;
+    agent.exitY = p.y;
+    agent.state = 'exiting';
+  }
+}
+
+function sceneLayoutProfile(maxR) {
+  const h = GH();
+  const floorTop = Math.floor(h * currentScene().horizonRatio);
+  if (currentSceneKey === 'campus') {
+    return {
+      centerY: Math.floor(floorTop + (h - floorTop) * 0.58),
+      safeTop: floorTop + 18,
+      safeBottom: h - 24,
+      verticalScale: 0.46,
+    };
+  }
+  if (currentSceneKey === 'court') {
+    return {
+      centerY: Math.floor(floorTop + (h - floorTop) * 0.56),
+      safeTop: floorTop + 18,
+      safeBottom: h - 24,
+      verticalScale: 0.52,
+    };
+  }
+
+  const horizonY = floorTop + 6;
+  return {
+    centerY: Math.min(
+      Math.floor(h * 0.76),
+      Math.max(horizonY + maxR, Math.floor(h * 0.58))
+    ),
+    safeTop: horizonY,
+    safeBottom: h - 16,
+    verticalScale: 1,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  Layout  — boss at center, workers in scene-aware rings
+//  Inner ring: max 4; each successive ring adds 4 more slots
+// ═══════════════════════════════════════════════════════════════════
+function doLayout(forceRepack=false) {
+  if (!WORLD.roots.length) return;
+  if (forceRepack) {
+    Object.values(WORLD.agents).forEach(a => { a.pinned = false; });
+  }
+
+  const bossId = WORLD.roots[0];
+  WORLD.bossId = bossId;
+  const boss   = WORLD.agents[bossId];
+  const cx = Math.floor(GW() / 2) - 4;
+
+  if (boss) {
+    boss.isBoss = true;
+    // homeX fixed at horizontal center; homeY will be set after ring calculation
+    boss.homeX = cx;
+    if (!boss.pinned && boss.state !== 'walking' && boss.state !== 'done') {
+      boss.x = boss.homeX;
+    }
+    boss.state = boss.active ? 'working' : 'idle';
+  }
+
+  const workers = Object.values(WORLD.agents).filter(a => !a.isBoss && !isCrowdState(a));
+  const n = workers.length;
+  if (!n) { assignSpectatorTargets(); return; }
+
+  // Base radius for innermost ring, grows by RING_STEP per ring outward.
+  const minDim    = Math.min(GW(), GH());
+  const BASE_R    = Math.max(44, Math.floor(minDim * 0.15));
+  const RING_STEP = Math.max(38, Math.floor(minDim * 0.12));
+
+  // How many rings are needed?
+  let numRings = 0, tmpCap = 0;
+  while (tmpCap < n) { tmpCap += 4 * (++numRings); }
+  const maxR = BASE_R + (numRings - 1) * RING_STEP;
+
+  const profile = sceneLayoutProfile(maxR);
+  const cy = clamp(profile.centerY, profile.safeTop, profile.safeBottom);
+
+  // Re-place boss with adjusted cy
+  if (boss && (forceRepack || !boss.pinned) && boss.state !== 'walking' && boss.state !== 'done') {
+    boss.homeY = cy;
+    boss.y     = cy;
+  }
+
+  // Assign each worker to a ring.
+  // Ring k has capacity 4*(k+1): ring 0 → 4, ring 1 → 8, ring 2 → 12, …
+  const assignments = [];
+  let placed = 0, ring = 0;
+  while (placed < n) {
+    const cap   = 4 * (ring + 1);
+    const count = Math.min(n - placed, cap);
+    for (let i = 0; i < count; i++) {
+      assignments.push({ ring, indexInRing: i, ringCount: count });
+    }
+    placed += count;
+    ring++;
+  }
+
+  workers.forEach((a, i) => {
+    if (a.pinned && !forceRepack) return;
+    const { ring, indexInRing, ringCount } = assignments[i];
+    const R     = BASE_R + ring * RING_STEP;
+    const angle = (2 * Math.PI * indexInRing / ringCount) - Math.PI / 2 + (Math.PI / ringCount);
+    const verticalR = R * profile.verticalScale;
+    a.homeX = clamp(Math.round(cx + R * Math.cos(angle)), 8, GW() - 16);
+    a.homeY = clamp(Math.round(cy + verticalR * Math.sin(angle)), profile.safeTop, profile.safeBottom);
+    if (a.state === 'idle' || a.state === 'working') {
+      a.x = a.homeX;
+      a.y = a.homeY;
+    }
+    // Face inward toward boss
+    a.flipX = Math.cos(angle) > 0;
+  });
+  assignSpectatorTargets();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  Apply WS data
+// ═══════════════════════════════════════════════════════════════════
+function applySnapshot(data) {
+  WORLD.roots    = data.roots    || [];
+  WORLD.children = data.children || {};
+
+  const sessions = data.sessions || {};
+  for (const [id, s] of Object.entries(sessions)) {
+    if (!WORLD.agents[id]) WORLD.agents[id] = makeAgent(s);
+    else updateAgent(WORLD.agents[id], s);
+  }
+  for (const id of Object.keys(WORLD.agents))
+    if (!sessions[id]) delete WORLD.agents[id];
+
+  doLayout();
+}
+
+function applyEvent(ev) {
+  switch (ev.type) {
+    case 'snapshot': applySnapshot(ev); break;
+
+    case 'session_new': {
+      const s = ev.session;
+      WORLD.agents[s.id] = makeAgent(s);
+      if (!s.parent_session_id) {
+        if (!WORLD.roots.includes(s.id)) WORLD.roots.push(s.id);
+      } else {
+        if (!WORLD.children[s.parent_session_id])
+          WORLD.children[s.parent_session_id] = [];
+        if (!WORLD.children[s.parent_session_id].includes(s.id))
+          WORLD.children[s.parent_session_id].push(s.id);
+      }
+      doLayout();
+      break;
+    }
+
+    case 'session_update': {
+      const s = ev.session;
+      const a = WORLD.agents[s.id];
+      if (a) updateAgent(a, s);
+      break;
+    }
+
+    case 'session_remove':
+      delete WORLD.agents[ev.id];
+      WORLD.roots = WORLD.roots.filter(id => id !== ev.id);
+      doLayout();
+      break;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  WebSocket
+// ═══════════════════════════════════════════════════════════════════
+const connEl = document.getElementById('conn');
+let ws = null;
+
+function connect() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => { connEl.style.color = '#a7c957'; connEl.textContent = '● Connected'; };
+  ws.onmessage = e => { try { applyEvent(JSON.parse(e.data)); } catch {} };
+  ws.onclose   = () => {
+    connEl.style.color = '#e76f51';
+    connEl.textContent = '○ Reconnecting…';
+    setTimeout(connect, 2500);
+  };
+  ws.onerror = () => ws.close();
+}
+connect();
+setupSceneButtons();
+
+// ═══════════════════════════════════════════════════════════════════
+//  Background / scene  — outdoor meadow
+// ═══════════════════════════════════════════════════════════════════
+function fillCircle(cx, cy, r, color) {
+  ctx.fillStyle = color;
+  for (let dy = -r; dy <= r; dy++) {
+    const w = Math.round(Math.sqrt(r * r - dy * dy));
+    ctx.fillRect(cx - w, cy + dy, w * 2 + 1, 1);
+  }
+}
+
+function seededRand(seed) {
+  let s = seed;
+  return function() {
+    s = (s * 1664525 + 1013904223) & 0xffffffff;
+    return (s >>> 0) / 0xffffffff;
+  };
+}
+
+function drawTree(tx, ty, th) {
+  // trunk
+  ctx.fillStyle = '#6b4220';
+  ctx.fillRect(tx, ty, 3, th);
+  // foliage layers
+  ctx.fillStyle = '#2d6e2a';
+  ctx.fillRect(tx - 3, ty - 6, 9, 7);
+  ctx.fillStyle = '#3d8e35';
+  ctx.fillRect(tx - 2, ty - 9, 7, 5);
+  ctx.fillStyle = '#4aa040';
+  ctx.fillRect(tx - 1, ty - 11, 5, 4);
+}
+
+function drawProp(a) {
+  if (isCrowdState(a)) return;
+  const wx = Math.floor(a.homeX);
+  const wy = Math.floor(a.homeY) + 14;
+  const t  = activityTypeFor(a);
+
+  if (t === 'chop') {
+    // log stump
+    ctx.fillStyle = '#8b5e2e';
+    ctx.fillRect(wx + 10, wy - 3, 7, 5);
+    ctx.fillStyle = '#c49a6c';
+    ctx.fillRect(wx + 10, wy - 3, 7, 1);
+    // axe embedded in log
+    ctx.fillStyle = '#6b4220';
+    ctx.fillRect(wx + 12, wy - 8, 2, 5);
+    ctx.fillStyle = '#a0a0a0';
+    ctx.fillRect(wx + 11, wy - 9, 4, 3);
+  } else if (t === 'fire') {
+    // campfire logs
+    ctx.fillStyle = '#6b4220';
+    ctx.fillRect(wx + 8,  wy, 10, 2);
+    ctx.fillRect(wx + 11, wy - 1, 4, 4);
+    // flames
+    ctx.fillStyle = '#f9c74f';
+    ctx.fillRect(wx + 10, wy - 5, 6, 4);
+    ctx.fillStyle = '#e76f51';
+    ctx.fillRect(wx + 11, wy - 8, 4, 4);
+    ctx.fillStyle = '#fffacc';
+    ctx.fillRect(wx + 12, wy - 9, 2, 3);
+    // pot on fire
+    ctx.fillStyle = '#3a3a3a';
+    ctx.fillRect(wx + 9,  wy - 4, 8, 5);
+    ctx.fillStyle = '#555';
+    ctx.fillRect(wx + 9,  wy - 4, 8, 1);
+    ctx.fillRect(wx + 8,  wy - 3, 2, 2);
+    ctx.fillRect(wx + 17, wy - 3, 2, 2);
+  } else if (t === 'vegcut') {
+    // cutting board
+    ctx.fillStyle = '#c49a6c';
+    ctx.fillRect(wx + 8, wy - 2, 10, 3);
+    ctx.fillStyle = '#a07840';
+    ctx.fillRect(wx + 8, wy,     10, 1);
+    // veggies on board
+    ctx.fillStyle = '#6ecf5a';
+    ctx.fillRect(wx + 10, wy - 4, 2, 3);
+    ctx.fillRect(wx + 14, wy - 4, 2, 3);
+    ctx.fillStyle = '#e76f51';
+    ctx.fillRect(wx + 12, wy - 4, 2, 3);
+  } else if (t === 'gather') {
+    // harvest pile (wheat/crops)
+    ctx.fillStyle = '#f4c430';
+    ctx.fillRect(wx + 9, wy - 3, 8, 5);
+    ctx.fillStyle = '#c8a000';
+    ctx.fillRect(wx + 9, wy + 1, 8, 1);
+    // leafy greens on top
+    ctx.fillStyle = '#a7c957';
+    ctx.fillRect(wx + 8,  wy - 4, 3, 2);
+    ctx.fillRect(wx + 16, wy - 4, 3, 2);
+    ctx.fillRect(wx + 12, wy - 5, 3, 2);
+  } else if (t === 'erase') {
+    // small blackboard
+    ctx.fillStyle = '#42321f';
+    ctx.fillRect(wx + 9, wy - 20, 18, 12);
+    ctx.fillStyle = '#24503d';
+    ctx.fillRect(wx + 10, wy - 19, 16, 10);
+    ctx.fillStyle = '#dfe8cf';
+    ctx.fillRect(wx + 13, wy - 16, 8, 1);
+    ctx.fillRect(wx + 16, wy - 13, 6, 1);
+    ctx.fillStyle = '#c9b07a';
+    ctx.fillRect(wx + 9, wy - 8, 18, 2);
+  } else if (t === 'read') {
+    // study desk + open book
+    ctx.fillStyle = '#8b6230';
+    ctx.fillRect(wx + 7, wy - 3, 18, 4);
+    ctx.fillStyle = '#b07c40';
+    ctx.fillRect(wx + 7, wy - 3, 18, 1);
+    ctx.fillStyle = '#5c3d18';
+    ctx.fillRect(wx + 9, wy + 1, 2, 5);
+    ctx.fillRect(wx + 21, wy + 1, 2, 5);
+    ctx.fillStyle = '#f4ead0';
+    ctx.fillRect(wx + 10, wy - 7, 5, 4);
+    ctx.fillRect(wx + 16, wy - 7, 5, 4);
+    ctx.fillStyle = '#4c8fa8';
+    ctx.fillRect(wx + 15, wy - 7, 1, 4);
+  } else if (t === 'sweep') {
+    // dust pile + bucket
+    ctx.fillStyle = '#c9b07a';
+    ctx.fillRect(wx + 10, wy + 2, 8, 2);
+    ctx.fillStyle = '#9a8058';
+    ctx.fillRect(wx + 12, wy, 4, 1);
+    ctx.fillStyle = '#4c8fa8';
+    ctx.fillRect(wx + 20, wy - 4, 5, 6);
+    ctx.fillStyle = '#2e5f72';
+    ctx.fillRect(wx + 20, wy - 4, 5, 1);
+  } else if (t === 'type') {
+    // terminal desk
+    ctx.fillStyle = '#6f5230';
+    ctx.fillRect(wx + 7, wy - 3, 18, 4);
+    ctx.fillStyle = '#3c3c48';
+    ctx.fillRect(wx + 12, wy - 11, 8, 7);
+    ctx.fillStyle = '#4c8fa8';
+    ctx.fillRect(wx + 13, wy - 10, 6, 4);
+    ctx.fillStyle = '#d8e8ec';
+    ctx.fillRect(wx + 14, wy - 9, 3, 1);
+    ctx.fillStyle = '#24242e';
+    ctx.fillRect(wx + 14, wy - 4, 4, 1);
+  } else if (t === 'dribble') {
+    // bounce mark
+    ctx.fillStyle = '#e87524';
+    fillCircle(wx + 17, wy - 3 + (a.frame ? 3 : 0), 3, '#e87524');
+    ctx.fillStyle = '#7a3b18';
+    ctx.fillRect(wx + 15, wy - 3 + (a.frame ? 3 : 0), 5, 1);
+    ctx.fillStyle = '#7a3b1866';
+    ctx.fillRect(wx + 14, wy + 4, 8, 1);
+  } else if (t === 'shoot') {
+    // tiny practice hoop
+    ctx.fillStyle = '#f2f3f0';
+    ctx.fillRect(wx + 17, wy - 27, 12, 8);
+    ctx.fillStyle = '#d44a2e';
+    ctx.fillRect(wx + 19, wy - 20, 8, 1);
+    ctx.fillStyle = '#f4c430';
+    ctx.fillRect(wx + 22, wy - 19, 2, 5);
+    ctx.fillStyle = '#7a3b18';
+    ctx.fillRect(wx + 22, wy - 14, 2, 12);
+  }
+}
+
+function drawMeadowScene() {
+  const w = GW(), h = GH();
+  const horizon = Math.floor(h * 0.38);
+
+  // ── Sky gradient (bands top → horizon) ─────────────────────────
+  const skyColors = ['#3d7ab8','#4a8fc9','#5aa3d8','#72b8e0','#8ecce8','#aad8ee'];
+  const bandH = Math.ceil((horizon + 2) / skyColors.length);
+  skyColors.forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(0, i * bandH, w, bandH + 1);
+  });
+
+  // ── Sun ─────────────────────────────────────────────────────────
+  const sunX = Math.floor(w * 0.82), sunY = Math.floor(horizon * 0.28);
+  fillCircle(sunX, sunY, 8, '#fff7a0');
+  fillCircle(sunX, sunY, 6, '#ffe066');
+  ctx.fillStyle = '#ffe06688';
+  for (let a = 0; a < 8; a++) {
+    const ang = a * Math.PI / 4;
+    const rx = Math.round(sunX + Math.cos(ang) * 12);
+    const ry = Math.round(sunY + Math.sin(ang) * 12);
+    ctx.fillRect(rx, ry, 2, 2);
+  }
+
+  // ── Clouds ──────────────────────────────────────────────────────
+  const cloudDefs = [
+    { x: Math.floor(w*0.18), y: Math.floor(horizon*0.22), r: [5, 4, 4, 3] },
+    { x: Math.floor(w*0.50), y: Math.floor(horizon*0.32), r: [4, 3, 3]    },
+    { x: Math.floor(w*0.68), y: Math.floor(horizon*0.14), r: [3, 4, 3, 2] },
+  ];
+  cloudDefs.forEach(cl => {
+    cl.r.forEach((r, i) => {
+      fillCircle(cl.x + Math.floor(i * r * 1.5), cl.y, r, '#ffffffcc');
+    });
+  });
+
+  // ── Horizon hills (sine wave) ────────────────────────────────────
+  ctx.fillStyle = '#4a8c3a';
+  for (let x = 0; x < w; x++) {
+    const hill = Math.round(Math.sin(x * 0.022) * 10 + Math.sin(x * 0.008) * 7);
+    ctx.fillRect(x, horizon - hill, 1, h);
+  }
+  // bright top edge of hills
+  ctx.fillStyle = '#5aaa46';
+  for (let x = 0; x < w; x++) {
+    const hill = Math.round(Math.sin(x * 0.022) * 10 + Math.sin(x * 0.008) * 7);
+    ctx.fillRect(x, horizon - hill, 1, 2);
+  }
+
+  // ── Grass field ─────────────────────────────────────────────────
+  ctx.fillStyle = '#3d7a2e';
+  ctx.fillRect(0, horizon, w, h - horizon);
+
+  // Grass texture: light streaks
+  ctx.fillStyle = '#4a9038';
+  const rng = seededRand(42);
+  for (let i = 0; i < 100; i++) {
+    const gx = Math.floor(rng() * w);
+    const gy = horizon + Math.floor(rng() * (h - horizon));
+    ctx.fillRect(gx, gy, 2 + Math.floor(rng() * 3), 1);
+  }
+
+  // Wildflowers
+  const flowerColors = ['#f9c74f', '#e76f51', '#ffffff', '#a7c957', '#f4a261'];
+  for (let i = 0; i < 45; i++) {
+    const fx = Math.floor(rng() * w);
+    const fy = horizon + 3 + Math.floor(rng() * (h - horizon - 6));
+    ctx.fillStyle = flowerColors[Math.floor(rng() * flowerColors.length)];
+    ctx.fillRect(fx, fy, 1, 1);
+  }
+
+  // ── Background trees near edges ──────────────────────────────────
+  const treeDefs = [
+    [Math.floor(w*0.04),  horizon + 2, 14],
+    [Math.floor(w*0.11),  horizon,     18],
+    [Math.floor(w*0.20),  horizon + 1, 16],
+    [Math.floor(w*0.78),  horizon + 2, 15],
+    [Math.floor(w*0.87),  horizon + 3, 12],
+    [Math.floor(w*0.93),  horizon - 1, 20],
+  ];
+  treeDefs.forEach(([tx, ty, th]) => drawTree(tx, ty, th));
+
+  // ── Boss clearing: worn grass + writing desk + scroll ────────────
+  const boss = WORLD.bossId ? WORLD.agents[WORLD.bossId] : null;
+  if (boss) {
+    const bcx = Math.floor(boss.homeX + 4);
+    const bcy = Math.floor(boss.homeY + 10);
+
+    // worn grass clearing
+    fillCircle(bcx, bcy, 22, '#558030');
+    fillCircle(bcx, bcy, 14, '#698c38');
+
+    // low writing table
+    const deskX = Math.floor(boss.homeX) - 4;
+    const deskY = Math.floor(boss.homeY) + 13;
+    ctx.fillStyle = '#8b6230';
+    ctx.fillRect(deskX, deskY - 4, 20, 5);
+    ctx.fillStyle = '#b07c40';
+    ctx.fillRect(deskX, deskY - 4, 20, 1);   // highlight
+    ctx.fillStyle = '#5c3d18';
+    ctx.fillRect(deskX, deskY,     20, 1);   // shadow
+
+    // parchment scroll on desk
+    ctx.fillStyle = '#f5e6b0';
+    ctx.fillRect(deskX + 3, deskY - 7, 12, 5);
+    ctx.fillStyle = '#c8a850';
+    ctx.fillRect(deskX + 3, deskY - 7, 12, 1);
+    ctx.fillRect(deskX + 3, deskY - 3, 12, 1);
+    // writing lines on scroll
+    ctx.fillStyle = '#3a2a10';
+    ctx.fillRect(deskX + 5, deskY - 6, 5, 1);
+    ctx.fillRect(deskX + 5, deskY - 5, 7, 1);
+    ctx.fillRect(deskX + 5, deskY - 4, 4, 1);
+
+    // desk legs
+    ctx.fillStyle = '#5c3d18';
+    ctx.fillRect(deskX + 2,  deskY, 2, 4);
+    ctx.fillRect(deskX + 14, deskY, 2, 4);
+  }
+
+  // ── Worker props ────────────────────────────────────────────────
+  const workers = Object.values(WORLD.agents).filter(a => !a.isBoss && !isCrowdState(a));
+  workers.forEach(drawProp);
+
+  // ── Dotted grass-path lines boss ↔ workers ───────────────────────
+  if (boss) {
+    workers.forEach(a => {
+      const x0 = Math.floor(a.homeX + 4);
+      const y0 = Math.floor(a.homeY + 10);
+      const x1 = Math.floor(boss.homeX + 4);
+      const y1 = Math.floor(boss.homeY + 10);
+      const dx = x1 - x0, dy = y1 - y0;
+      const len = Math.sqrt(dx * dx + dy * dy);
+      const steps = Math.floor(len / 4);
+      ctx.fillStyle = '#5aaa4660';
+      for (let i = 1; i < steps; i += 2) {
+        ctx.fillRect(
+          Math.floor(x0 + dx * i / steps),
+          Math.floor(y0 + dy * i / steps),
+          1, 1
+        );
+      }
+    });
+  }
+}
+
+function drawWorkerLinks(color) {
+  const boss = WORLD.bossId ? WORLD.agents[WORLD.bossId] : null;
+  if (!boss) return;
+
+  Object.values(WORLD.agents).filter(a => !a.isBoss && !isCrowdState(a)).forEach(a => {
+    const x0 = Math.floor(a.homeX + 4);
+    const y0 = Math.floor(a.homeY + 10);
+    const x1 = Math.floor(boss.homeX + 4);
+    const y1 = Math.floor(boss.homeY + 10);
+    const dx = x1 - x0, dy = y1 - y0;
+    const len = Math.sqrt(dx * dx + dy * dy);
+    const steps = Math.floor(len / 4);
+    ctx.fillStyle = color;
+    for (let i = 1; i < steps; i += 2) {
+      ctx.fillRect(
+        Math.floor(x0 + dx * i / steps),
+        Math.floor(y0 + dy * i / steps),
+        1, 1
+      );
+    }
+  });
+}
+
+function drawTeacherDesk(boss, mode) {
+  if (!boss) return;
+  const deskX = Math.floor(boss.homeX) - 6;
+  const deskY = Math.floor(boss.homeY) + 13;
+  const top = mode === 'archive' ? '#8b5f48' : '#8b6230';
+  const hi  = mode === 'archive' ? '#b08367' : '#b07c40';
+  const sh  = mode === 'archive' ? '#5b3b2e' : '#5c3d18';
+
+  ctx.fillStyle = top;
+  ctx.fillRect(deskX, deskY - 4, 22, 5);
+  ctx.fillStyle = hi;
+  ctx.fillRect(deskX, deskY - 4, 22, 1);
+  ctx.fillStyle = sh;
+  ctx.fillRect(deskX, deskY, 22, 1);
+  ctx.fillRect(deskX + 2,  deskY, 2, 5);
+  ctx.fillRect(deskX + 17, deskY, 2, 5);
+
+  if (mode === 'campus') {
+    ctx.fillStyle = '#f4ead0';
+    ctx.fillRect(deskX + 4, deskY - 8, 12, 4);
+    ctx.fillStyle = '#4c8fa8';
+    ctx.fillRect(deskX + 10, deskY - 8, 1, 4);
+  } else {
+    ctx.fillStyle = '#f5e6b0';
+    ctx.fillRect(deskX + 4, deskY - 7, 12, 5);
+    ctx.fillStyle = '#c8a850';
+    ctx.fillRect(deskX + 4, deskY - 7, 12, 1);
+    ctx.fillRect(deskX + 4, deskY - 3, 12, 1);
+    ctx.fillStyle = '#3a2a10';
+    ctx.fillRect(deskX + 6, deskY - 6, 5, 1);
+    ctx.fillRect(deskX + 6, deskY - 5, 7, 1);
+    ctx.fillRect(deskX + 6, deskY - 4, 4, 1);
+  }
+}
+
+function drawCampusScene() {
+  const w = GW(), h = GH();
+  const wallH = Math.floor(h * 0.48);
+
+  // classroom wall
+  ctx.fillStyle = '#c9d8c1';
+  ctx.fillRect(0, 0, w, wallH);
+  ctx.fillStyle = '#e4edd8';
+  for (let y = 0; y < wallH; y += 12) ctx.fillRect(0, y, w, 1);
+
+  // windows
+  const winY = Math.max(16, Math.floor(wallH * 0.22));
+  [Math.floor(w * 0.10), Math.floor(w * 0.72)].forEach(x => {
+    ctx.fillStyle = '#74563b';
+    ctx.fillRect(x - 1, winY - 1, 34, 22);
+    ctx.fillStyle = '#8fc9dc';
+    ctx.fillRect(x, winY, 32, 20);
+    ctx.fillStyle = '#d9f2f6';
+    ctx.fillRect(x + 4, winY + 3, 8, 3);
+    ctx.fillStyle = '#74563b';
+    ctx.fillRect(x + 15, winY, 2, 20);
+    ctx.fillRect(x, winY + 9, 32, 2);
+  });
+
+  // main blackboard
+  const boardW = Math.min(106, Math.max(62, Math.floor(w * 0.32)));
+  const boardX = Math.floor(w / 2 - boardW / 2);
+  const boardY = Math.max(12, Math.floor(wallH * 0.18));
+  ctx.fillStyle = '#453420';
+  ctx.fillRect(boardX - 2, boardY - 2, boardW + 4, 33);
+  ctx.fillStyle = '#214c38';
+  ctx.fillRect(boardX, boardY, boardW, 28);
+  ctx.fillStyle = '#dfe8cf';
+  drawText('HERMES', boardX + Math.floor(boardW / 2) - textW('HERMES'), boardY + 8, '#dfe8cf', 2);
+  ctx.fillRect(boardX + 8, boardY + 21, 26, 1);
+  ctx.fillRect(boardX + boardW - 34, boardY + 21, 22, 1);
+  ctx.fillStyle = '#c9b07a';
+  ctx.fillRect(boardX - 2, boardY + 29, boardW + 4, 3);
+
+  // floor
+  ctx.fillStyle = '#b98c5c';
+  ctx.fillRect(0, wallH, w, h - wallH);
+  ctx.fillStyle = '#d3aa76';
+  for (let y = wallH + 8; y < h; y += 14) ctx.fillRect(0, y, w, 1);
+  ctx.fillStyle = '#9f754b';
+  for (let x = 0; x < w; x += 18) ctx.fillRect(x, wallH, 1, h - wallH);
+
+  const boss = WORLD.bossId ? WORLD.agents[WORLD.bossId] : null;
+  drawTeacherDesk(boss, 'campus');
+  Object.values(WORLD.agents).filter(a => !a.isBoss).forEach(drawProp);
+  drawWorkerLinks('#815f3d70');
+}
+
+function drawBasketballScene() {
+  const w = GW(), h = GH();
+  const standH = Math.floor(h * 0.34);
+
+  // gym wall and bleachers
+  ctx.fillStyle = '#d7e5e1';
+  ctx.fillRect(0, 0, w, standH);
+  ctx.fillStyle = '#8fb8c6';
+  ctx.fillRect(0, 0, w, Math.max(8, Math.floor(standH * 0.18)));
+  const benchColors = ['#506a82', '#6f7f8f', '#8a6b4a'];
+  for (let y = Math.max(12, Math.floor(standH * 0.28)); y < standH - 6; y += 8) {
+    ctx.fillStyle = benchColors[Math.floor(y / 8) % benchColors.length];
+    ctx.fillRect(0, y, w, 4);
+    ctx.fillStyle = '#2f3d48';
+    ctx.fillRect(0, y + 4, w, 1);
+  }
+
+  // scoreboard
+  const scoreW = Math.min(78, Math.max(48, Math.floor(w * 0.22)));
+  const scoreX = Math.floor(w / 2 - scoreW / 2);
+  const scoreY = Math.max(8, Math.floor(standH * 0.12));
+  ctx.fillStyle = '#20242d';
+  ctx.fillRect(scoreX, scoreY, scoreW, 22);
+  ctx.fillStyle = '#f9c74f';
+  drawText('HERMES', scoreX + Math.floor(scoreW / 2) - Math.floor(textW('HERMES') / 2), scoreY + 3, '#f9c74f');
+  ctx.fillStyle = '#e76f51';
+  drawText('12', scoreX + 8, scoreY + 12, '#e76f51');
+  ctx.fillStyle = '#8ecce8';
+  drawText('08', scoreX + scoreW - 18, scoreY + 12, '#8ecce8');
+
+  // court floor
+  ctx.fillStyle = '#c98242';
+  ctx.fillRect(0, standH, w, h - standH);
+  ctx.fillStyle = '#d99b58';
+  for (let y = standH + 7; y < h; y += 12) ctx.fillRect(0, y, w, 1);
+  ctx.fillStyle = '#b87335';
+  for (let x = 0; x < w; x += 22) ctx.fillRect(x, standH, 1, h - standH);
+
+  // court markings
+  const midY = Math.floor(standH + (h - standH) * 0.52);
+  ctx.fillStyle = '#f4ead0';
+  ctx.fillRect(0, midY, w, 1);
+  ctx.fillRect(Math.floor(w / 2), standH, 1, h - standH);
+  ctx.strokeStyle = '#f4ead0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(Math.floor(w / 2), midY, 18, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeRect(8, midY - 22, 34, 44);
+  ctx.strokeRect(w - 42, midY - 22, 34, 44);
+
+  // hoops
+  [
+    { x: 18, flip: 1 },
+    { x: w - 31, flip: -1 },
+  ].forEach(hoop => {
+    const x = hoop.x, y = standH + 14;
+    ctx.fillStyle = '#f2f3f0';
+    ctx.fillRect(x, y, 13, 9);
+    ctx.fillStyle = '#d44a2e';
+    ctx.fillRect(x + (hoop.flip > 0 ? 10 : -5), y + 10, 8, 1);
+    ctx.fillStyle = '#7a3b18';
+    ctx.fillRect(x + (hoop.flip > 0 ? 14 : -1), y + 11, 2, 18);
+  });
+
+  const boss = WORLD.bossId ? WORLD.agents[WORLD.bossId] : null;
+  if (boss) {
+    const cx = Math.floor(boss.homeX + 4);
+    const cy = Math.floor(boss.homeY + 11);
+    fillCircle(cx, cy, 24, '#cf914c');
+    ctx.fillStyle = '#f4ead0';
+    ctx.fillRect(cx - 12, cy, 24, 1);
+    ctx.fillRect(cx, cy - 12, 1, 24);
+  }
+
+  Object.values(WORLD.agents).filter(a => !a.isBoss).forEach(drawProp);
+  drawWorkerLinks('#f4ead066');
+}
+
+function drawScene() {
+  if (currentSceneKey === 'campus') {
+    drawCampusScene();
+  } else if (currentSceneKey === 'court') {
+    drawBasketballScene();
+  } else {
+    drawMeadowScene();
+  }
+}
+//  Draw one agent
+// ═══════════════════════════════════════════════════════════════════
+function spriteFrames(agent) {
+  if (agent.isBoss) return [SP.boss0, SP.boss1];
+  switch (agent.state) {
+    case 'working': {
+      const t = activityTypeFor(agent);
+      const f0 = SP[t + '0'];
+      const f1 = SP[t + '1'];
+      return (f0 && f1) ? [f0, f1] : [SP.idle0, SP.idle0];
+    }
+    case 'exiting':
+    case 'entering':
+    case 'walking': return [SP.walk0, SP.walk1];
+    case 'watching': return [SP.idle0, SP.idle0];
+    case 'done':    return [SP.done0, SP.done1];
+    default:        return [SP.idle0, SP.idle0];
+  }
+}
+
+// Accent color for token bubble border
+function accentColor(agent) {
+  if (agent.isBoss)            return '#f9c74f';
+  if (isCrowdState(agent))     return '#6f8790';
+  if (agent.state === 'done')  return '#7a6a4a';
+  return agent.active ? '#a7c957' : '#4a3e28';
+}
+
+function drawAgent(agent) {
+  if (agent.state === 'offstage') return;
+  const pal    = PALETTES[agent.isBoss ? 0 : (agent.paletteIdx % (PALETTES.length - 1)) + 1];
+  const frames = spriteFrames(agent);
+  const frame  = frames[agent.frame & (frames.length - 1)];
+
+  const px = Math.floor(agent.x);
+  const py = Math.floor(agent.y) - agent.bobOffset;
+
+  // drag highlight — white glow behind sprite
+  if (drag && drag.agent === agent) {
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(px - 2, py - 2, 14, 20);
+  }
+
+  // glow under active workers
+  if (agent.active && !agent.isBoss) {
+    ctx.fillStyle = pal.H + '55';
+    ctx.fillRect(px - 1, py + 12, 10, 2);
+  }
+
+  drawSprite(frame, px, py, pal, agent.flipX);
+
+  if (isCrowdState(agent)) {
+    const name = shortTitle(agent.title, agent.id, 7);
+    const nw   = textW(name);
+    drawText(name, px + 4 - Math.floor(nw/2), py + 15, '#58666b');
+    ctx.fillStyle = agent.state === 'watching' ? '#8ecce8' : '#6f8790';
+    ctx.fillRect(px + 7, py, 2, 2);
+    return;
+  }
+
+  // bubble: token count
+  const tokenBubbleTop = py - 14;
+  const label = fmtTokens(agent.total_tokens) + 'T';
+  drawBubble(label, px + 4, tokenBubbleTop, accentColor(agent));
+
+  // activity bubble: current work stage (working agents only)
+  if (agent.activity && (agent.state === 'working' || (agent.isBoss && agent.active))) {
+    const flashAge = performance.now() - (agent.activityTs || 0);
+    drawActivityBubble(agent.activity, px + 4, tokenBubbleTop, flashAge);
+  }
+
+  // name tag below feet
+  const name = shortTitle(agent.title, agent.id, 10);
+  const nw   = textW(name);
+  drawText(name, px + 4 - Math.floor(nw/2), py + 15, '#7a6a4a');
+
+  // tiny status dot (top-right of sprite)
+  ctx.fillStyle = agent.active ? '#a7c957' : (agent.state === 'done' ? '#f9c74f' : '#2e2010');
+  ctx.fillRect(px + 7, py, 2, 2);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  HUD overlay
+// ══════════════════════════════���════════════════════════════════════
+function updateHUD() {
+  const all      = Object.values(WORLD.agents);
+  const active   = all.filter(a => a.active).length;
+  const total    = all.length;
+  const tokens   = all.reduce((s, a) => s + (a.total_tokens||0), 0);
+  const walking  = all.filter(a => a.state === 'walking').length;
+  const done     = all.filter(a => a.state === 'done').length;
+  const watching = all.filter(a => a.state === 'watching' || a.state === 'entering').length;
+  const away     = all.filter(a => a.state === 'offstage' || a.state === 'exiting').length;
+
+  document.getElementById('hud').innerHTML =
+    `<span style="color:#f9c74f">◈ HERMES PIXEL DASHBOARD</span><br>` +
+    `Scene   <span style="color:#8ecce8">${currentScene().hud}</span><br>` +
+    `Agents  <span style="color:#a7c957">${active}</span> active / ${total} total<br>` +
+    `Tokens  <span style="color:#f4a261">${fmtTokens(tokens)}</span><br>` +
+    (watching ? `<span style="color:#8ecce8">● ${watching} watching</span><br>` : '') +
+    (away     ? `<span style="color:#6f8790">○ ${away} offstage</span><br>`   : '') +
+    (walking ? `<span style="color:#e76f51">↗ ${walking} reporting…</span><br>` : '') +
+    (done    ? `<span style="color:#f9c74f">✓ ${done} reported</span><br>`     : '');
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  Drag & tooltip
+// ═══════════════════════════════════════════════════════════════════
+const tooltipEl = document.getElementById('tooltip');
+
+let drag = null;  // { agent, offX, offY } while dragging
+
+// Hit-test: find topmost agent whose bounding box contains (gx, gy).
+// Workers checked before boss so they take priority when overlapping.
+function agentAt(gx, gy) {
+  const all = Object.values(WORLD.agents);
+  const workers = all.filter(a => !a.isBoss);
+  const boss    = all.filter(a =>  a.isBoss);
+  for (const a of [...workers, ...boss]) {
+    if (gx >= a.x - 1 && gx <= a.x + 9 &&
+        gy >= a.y - 1 && gy <= a.y + 15) return a;
+  }
+  return null;
+}
+
+function tooltipFor(a, e) {
+  const status =
+    a.active ? 'Active' :
+    a.state === 'watching' ? 'Watching' :
+    a.state === 'entering' ? 'Entering' :
+    a.state === 'exiting' || a.state === 'offstage' ? 'Offstage' :
+    a.state === 'done' ? 'Reported' : 'Idle';
+  tooltipEl.style.display = 'block';
+  tooltipEl.style.left    = (e.clientX + 14) + 'px';
+  tooltipEl.style.top     = (e.clientY + 14) + 'px';
+  tooltipEl.innerHTML =
+    `<b>${a.title || shortId(a.id)}</b><br>` +
+    `ID: ${a.id}<br>` +
+    `Model: ${a.model}<br>` +
+    `Tokens: ${(a.total_tokens||0).toLocaleString()}<br>` +
+    `Status: ${status}<br>` +
+    (a.parent_id ? `Parent: ${a.parent_id.slice(-6)}` : 'Role: Boss') +
+    (a.pinned ? '<br><span style="color:#aaa;font-size:10px">📌 dragged</span>' : '');
+}
+
+canvas.addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const gx = e.clientX / SCALE;
+  const gy = e.clientY / SCALE;
+  const a  = agentAt(Math.floor(gx), Math.floor(gy));
+  if (!a) return;
+
+  if (a.state === 'walking') a.state = 'idle';  // cancel walk if grabbed
+  drag = { agent: a, offX: gx - a.x, offY: gy - a.y };
+  a.pinned = true;
+  canvas.style.cursor = 'grabbing';
+  tooltipEl.style.display = 'none';
+  e.preventDefault();
+});
+
+canvas.addEventListener('mousemove', e => {
+  const gx = e.clientX / SCALE;
+  const gy = e.clientY / SCALE;
+
+  if (drag) {
+    drag.agent.x = gx - drag.offX;
+    drag.agent.y = gy - drag.offY;
+    tooltipEl.style.display = 'none';
+    return;
+  }
+
+  const hit = agentAt(Math.floor(gx), Math.floor(gy));
+  canvas.style.cursor = hit ? 'grab' : 'default';
+  if (hit) tooltipFor(hit, e);
+  else     tooltipEl.style.display = 'none';
+});
+
+// Use window mouseup so release outside canvas still ends the drag
+window.addEventListener('mouseup', () => {
+  if (!drag) return;
+  drag.agent.homeX = Math.round(drag.agent.x);
+  drag.agent.homeY = Math.round(drag.agent.y);
+  drag = null;
+  canvas.style.cursor = 'default';
+});
+
+canvas.addEventListener('mouseleave', () => {
+  tooltipEl.style.display = 'none';
+});
+
+// ═══════════════════════════════════════════════════════════════════
+//  Game loop
+// ═══════════════════════════════════════════════════════════════════
+const FRAME_MS = 1000 / FPS;
+let lastTs = 0;
+
+function update(dt) {
+  for (const agent of Object.values(WORLD.agents)) {
+    // frame flip
+    agent.frameMs += dt;
+    if (agent.frameMs >= 200) {
+      agent.frameMs = 0;
+      agent.frame  ^= 1;
+    }
+
+    // bob only when idle/watching (gentle standing sway)
+    if (agent.state === 'idle' || agent.state === 'watching') {
+      agent.bobMs += dt;
+      if (agent.bobMs >= BOB_PERIOD / 2) {
+        agent.bobMs     = 0;
+        agent.bobOffset = agent.bobOffset === 0 ? 1 : 0;
+      }
+    } else {
+      agent.bobOffset = 0;  // reset immediately on state change
+    }
+
+    if (agent.state === 'exiting' || agent.state === 'entering') {
+      const tx = agent.state === 'exiting' ? agent.exitX : agent.watchX;
+      const ty = agent.state === 'exiting' ? agent.exitY : agent.watchY;
+      const dx = tx - agent.x;
+      const dy = ty - agent.y;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+
+      if (dist < 1.5) {
+        agent.x = tx;
+        agent.y = ty;
+        if (agent.state === 'exiting') {
+          agent.state = 'offstage';
+        } else {
+          agent.state = 'watching';
+          agent.flipX = agent.watchFlipX;
+        }
+      } else {
+        const spd = WALK_SPEED * 1.25;
+        agent.x += (dx / dist) * spd;
+        agent.y += (dy / dist) * spd;
+        agent.flipX = dx < 0;
+      }
+      continue;
+    }
+
+    // walk toward boss
+    if (agent.state === 'walking') {
+      const boss = WORLD.bossId ? WORLD.agents[WORLD.bossId] : null;
+      if (!boss) { agent.state = 'idle'; continue; }
+
+      // target: beside the boss, offset by paletteIdx parity
+      const offX = (agent.paletteIdx % 2 === 0) ? 12 : -12;
+      const tx = boss.homeX + offX;
+      const ty = boss.homeY + 2;
+      const dx = tx - agent.x;
+      const dy = ty - agent.y;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+
+      if (dist < 1.5) {
+        agent.x     = tx;
+        agent.y     = ty;
+        agent.state = 'done';
+        agent.flipX = offX < 0;   // face toward boss
+      } else {
+        const spd = WALK_SPEED;
+        agent.x  += (dx / dist) * spd;
+        agent.y  += (dy / dist) * spd;
+        agent.flipX = dx < 0;
+      }
+    }
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, GW(), GH());
+  drawScene();
+
+  // draw workers first, boss last (on top)
+  const sorted = Object.values(WORLD.agents)
+    .sort((a, b) => (a.isBoss ? 1 : 0) - (b.isBoss ? 1 : 0) || a.y - b.y);
+
+  for (const a of sorted) drawAgent(a);
+  updateHUD();
+}
+
+function loop(ts) {
+  requestAnimationFrame(loop);
+  const dt = ts - lastTs;
+  if (dt < FRAME_MS) return;
+  lastTs = ts - (dt % FRAME_MS);   // stay in sync
+  update(dt);
+  draw();
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

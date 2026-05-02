@@ -1,0 +1,117 @@
+<svg width="1200" height="640" viewBox="0 0 1200 640" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="1200" height="640" rx="28" fill="#172033"/>
+  <rect x="0" y="0" width="1200" height="640" rx="28" fill="url(#sky)"/>
+  <rect x="58" y="54" width="1084" height="532" rx="18" fill="#101522" stroke="#34415F" stroke-width="2"/>
+  <rect x="58" y="54" width="1084" height="64" rx="18" fill="#1D2A44"/>
+  <rect x="58" y="96" width="1084" height="22" fill="#1D2A44"/>
+  <circle cx="94" cy="86" r="9" fill="#FF6B6B"/>
+  <circle cx="124" cy="86" r="9" fill="#FFD166"/>
+  <circle cx="154" cy="86" r="9" fill="#06D6A0"/>
+  <text x="602" y="94" text-anchor="middle" font-family="Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="23" font-weight="700" fill="#EAF2FF">Hermes Pixel Dashboard</text>
+
+  <rect x="108" y="154" width="984" height="382" rx="12" fill="#253D68"/>
+  <rect x="108" y="154" width="984" height="382" rx="12" fill="url(#grid)" opacity="0.45"/>
+  <rect x="108" y="435" width="984" height="101" fill="#1C5A4D" opacity="0.94"/>
+  <rect x="108" y="435" width="984" height="101" fill="url(#floor)" opacity="0.45"/>
+
+  <rect x="478" y="205" width="244" height="74" rx="8" fill="#503923"/>
+  <rect x="498" y="185" width="204" height="38" rx="6" fill="#7A5433"/>
+  <rect x="514" y="225" width="170" height="12" fill="#2C241B"/>
+  <rect x="574" y="156" width="52" height="20" fill="#FFD166"/>
+  <rect x="586" y="139" width="28" height="22" fill="#FFD166"/>
+  <rect x="590" y="126" width="20" height="16" fill="#F7B731"/>
+
+  <g transform="translate(582 170) scale(5)">
+    <rect x="2" y="0" width="6" height="2" fill="#2F1E17"/>
+    <rect x="1" y="2" width="8" height="2" fill="#2F1E17"/>
+    <rect x="2" y="4" width="6" height="4" fill="#F6B68A"/>
+    <rect x="3" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="6" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="2" y="8" width="6" height="4" fill="#C64040"/>
+    <rect x="1" y="9" width="8" height="2" fill="#C64040"/>
+    <rect x="3" y="12" width="2" height="3" fill="#243B6B"/>
+    <rect x="6" y="12" width="2" height="3" fill="#243B6B"/>
+  </g>
+
+  <g transform="translate(198 354) scale(5)">
+    <rect x="2" y="0" width="6" height="2" fill="#302016"/>
+    <rect x="1" y="2" width="8" height="2" fill="#302016"/>
+    <rect x="2" y="4" width="6" height="4" fill="#F1B987"/>
+    <rect x="3" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="6" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="2" y="8" width="6" height="4" fill="#4BA3F2"/>
+    <rect x="1" y="9" width="8" height="2" fill="#4BA3F2"/>
+    <rect x="3" y="12" width="2" height="3" fill="#212B46"/>
+    <rect x="6" y="12" width="2" height="3" fill="#212B46"/>
+  </g>
+  <g transform="translate(354 394) scale(5)">
+    <rect x="2" y="0" width="6" height="2" fill="#2D1B14"/>
+    <rect x="1" y="2" width="8" height="2" fill="#2D1B14"/>
+    <rect x="2" y="4" width="6" height="4" fill="#F0B48A"/>
+    <rect x="3" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="6" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="2" y="8" width="6" height="4" fill="#7CD66D"/>
+    <rect x="1" y="9" width="8" height="2" fill="#7CD66D"/>
+    <rect x="3" y="12" width="2" height="3" fill="#2B3053"/>
+    <rect x="6" y="12" width="2" height="3" fill="#2B3053"/>
+  </g>
+  <g transform="translate(804 377) scale(5)">
+    <rect x="2" y="0" width="6" height="2" fill="#332116"/>
+    <rect x="1" y="2" width="8" height="2" fill="#332116"/>
+    <rect x="2" y="4" width="6" height="4" fill="#F3B485"/>
+    <rect x="3" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="6" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="2" y="8" width="6" height="4" fill="#B56DFF"/>
+    <rect x="1" y="9" width="8" height="2" fill="#B56DFF"/>
+    <rect x="3" y="12" width="2" height="3" fill="#1D2E53"/>
+    <rect x="6" y="12" width="2" height="3" fill="#1D2E53"/>
+  </g>
+  <g transform="translate(949 342) scale(5)">
+    <rect x="2" y="0" width="6" height="2" fill="#2C1D16"/>
+    <rect x="1" y="2" width="8" height="2" fill="#2C1D16"/>
+    <rect x="2" y="4" width="6" height="4" fill="#F2B282"/>
+    <rect x="3" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="6" y="5" width="1" height="1" fill="#171717"/>
+    <rect x="2" y="8" width="6" height="4" fill="#FF8A5B"/>
+    <rect x="1" y="9" width="8" height="2" fill="#FF8A5B"/>
+    <rect x="3" y="12" width="2" height="3" fill="#26314D"/>
+    <rect x="6" y="12" width="2" height="3" fill="#26314D"/>
+  </g>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="18" font-weight="700">
+    <rect x="163" y="305" width="112" height="38" rx="8" fill="#111827" stroke="#6AD2FF"/>
+    <text x="219" y="330" text-anchor="middle" fill="#DDF7FF">12.4K T</text>
+    <rect x="315" y="346" width="112" height="38" rx="8" fill="#111827" stroke="#8DF070"/>
+    <text x="371" y="371" text-anchor="middle" fill="#E5FFE5">8.1K T</text>
+    <rect x="762" y="329" width="112" height="38" rx="8" fill="#111827" stroke="#C99BFF"/>
+    <text x="818" y="354" text-anchor="middle" fill="#F0E4FF">21.0K T</text>
+    <rect x="909" y="294" width="112" height="38" rx="8" fill="#111827" stroke="#FFB184"/>
+    <text x="965" y="319" text-anchor="middle" fill="#FFE9DD">5.7K T</text>
+  </g>
+
+  <path d="M248 364 C376 284 461 273 577 235" stroke="#FFD166" stroke-width="4" stroke-dasharray="10 12" opacity="0.75"/>
+  <path d="M399 394 C491 330 547 280 591 236" stroke="#06D6A0" stroke-width="4" stroke-dasharray="10 12" opacity="0.75"/>
+  <path d="M823 377 C753 314 691 270 618 236" stroke="#B56DFF" stroke-width="4" stroke-dasharray="10 12" opacity="0.75"/>
+  <path d="M965 342 C834 280 721 252 622 231" stroke="#FF8A5B" stroke-width="4" stroke-dasharray="10 12" opacity="0.75"/>
+
+  <rect x="136" y="474" width="210" height="34" rx="8" fill="#101522" opacity="0.9"/>
+  <text x="154" y="497" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700" fill="#C9D7EF">Agents: 4 active</text>
+  <rect x="837" y="474" width="224" height="34" rx="8" fill="#101522" opacity="0.9"/>
+  <text x="855" y="497" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="16" font-weight="700" fill="#C9D7EF">WebSocket: live</text>
+
+  <text x="600" y="602" text-anchor="middle" font-family="Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="22" font-weight="700" fill="#DCE8FF">A tiny pixel command room for watching Hermes multi-agent sessions in real time</text>
+
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1200" y2="640" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#273F68"/>
+      <stop offset="0.55" stop-color="#172033"/>
+      <stop offset="1" stop-color="#102B2B"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" stroke="#4F6FA8" stroke-width="1" opacity="0.35"/>
+    </pattern>
+    <pattern id="floor" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M0 0H28V28H0V0Z" stroke="#2B806F" stroke-width="1"/>
+    </pattern>
+  </defs>
+</svg>
